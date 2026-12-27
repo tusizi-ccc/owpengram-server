@@ -150,12 +150,14 @@ func (h *handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	hdr.Set("Content-Type", e.typ)
 	hdr.Set("X-Content-Type-Options", "nosniff")
 	hdr.Set("ETag", e.etag)
-	if hashedName.MatchString(e.name) {
-		hdr.Set("Cache-Control", "public, max-age=31536000, immutable")
-	} else {
-		// Same-named files change between builds (index.html, manifests,
-		// the icons): always ask, and let the ETag answer.
-		hdr.Set("Cache-Control", "no-cache")
+	// Owner deployment: content at a stable URL can change (for example the
+	// private login card). Always revalidate; the ETag still answers with 304.
+	hdr.Set("Cache-Control", "no-cache")
+	if e.name == indexFile && !strings.Contains(r.Header.Get("Cookie"), "web_assets_rev=3") {
+		// One-time cache purge after a web-client update, then a long-lived
+		// cookie avoids clearing the cache on every navigation.
+		hdr.Set("Clear-Site-Data", "\"cache\"")
+		hdr.Add("Set-Cookie", "web_assets_rev=3=1; Path=/; Max-Age=31536000; Secure; SameSite=Lax")
 	}
 	if e.gz != nil {
 		hdr.Add("Vary", "Accept-Encoding")

@@ -834,9 +834,20 @@ func fastestPositiveDuration(a, b time.Duration) time.Duration {
 }
 
 func run(logger *zap.Logger) error {
+	if err := rpc.ValidateOwnerConfig(); err != nil {
+		return err
+	}
 	cfg, err := config.Load()
 	if err != nil {
 		return fmt.Errorf("load config: %w", err)
+	}
+	if rpc.AIChatBuild {
+		cfg.NewsEnabled = false
+		cfg.WalletEnabled = false
+		cfg.RatingEnabled = false
+		cfg.CollectibleUsernameSalesEnabled = false
+		cfg.StarRefEnabled = false
+		cfg.LiveStreamRtmpURL = ""
 	}
 	// Two-tier (free / Premium) limits: installed before any service is
 	// built, so every enforcement point and help.getAppConfig read the same
@@ -1319,14 +1330,16 @@ func run(logger *zap.Logger) error {
 			}
 		}
 	}
-	if stats, err := filesService.SeedPremiumPromo(ctx, cfg.PremiumPromoSeedDir); err != nil {
-		return fmt.Errorf("seed premium promo: %w", err)
-	} else if !stats.Skipped {
-		logger.Info("Premium promo video seed import complete",
-			zap.String("dir", cfg.PremiumPromoSeedDir),
-			zap.Int("videos", stats.Videos),
-			zap.Int("blobs", stats.Blobs),
-		)
+	if !rpc.AIChatBuild {
+		if stats, err := filesService.SeedPremiumPromo(ctx, cfg.PremiumPromoSeedDir); err != nil {
+			return fmt.Errorf("seed premium promo: %w", err)
+		} else if !stats.Skipped {
+			logger.Info("Premium promo video seed import complete",
+				zap.String("dir", cfg.PremiumPromoSeedDir),
+				zap.Int("videos", stats.Videos),
+				zap.Int("blobs", stats.Blobs),
+			)
+		}
 	}
 	if stats, err := filesService.SeedCloudFiles(ctx, cfg.CloudFilesSeedDir); err != nil {
 		logger.Warn("cloud files seed failed, @"+domain.CloudFilesChannelUsername+" stays off",
@@ -1786,74 +1799,80 @@ func run(logger *zap.Logger) error {
 	// 群通话媒体面：内嵌 pion SFU（M1+）。SFU 的 liveness reporter 把媒体面存活
 	// 回报给信令侧保活水位（sweeper 双过期判据的实现）；未启用则退化为纯信令（M0）。
 	sfuService := sfu.Service(sfu.Disabled())
-	if cfg.SFUEnable {
-		sfuAdvertise := cfg.SFUAdvertiseIP
-		if sfuAdvertise == "" {
-			sfuAdvertise = cfg.AdvertiseIP
+	if !rpc.AIChatBuild {
+		if cfg.SFUEnable {
+			sfuAdvertise := cfg.SFUAdvertiseIP
+			if sfuAdvertise == "" {
+				sfuAdvertise = cfg.AdvertiseIP
+			}
+			pionSFU, err := sfu.NewPion(sfu.PionConfig{
+				UDPPort:     cfg.SFUUDPPort,
+				AdvertiseIP: sfuAdvertise,
+				Logger:      logger.Named("sfu"),
+				Touch: func(callID, userID int64) {
+					if _, _, err := groupCallsService.Touch(context.Background(), callID, userID, int(time.Now().Unix())); err != nil {
+						logger.Debug("sfu liveness touch", zap.Int64("call_id", callID), zap.Int64("user_id", userID), zap.Error(err))
+					}
+				},
+			})
+			if err != nil {
+				return fmt.Errorf("init sfu: %w", err)
+			}
+			sfuService = pionSFU
 		}
-		pionSFU, err := sfu.NewPion(sfu.PionConfig{
-			UDPPort:     cfg.SFUUDPPort,
-			AdvertiseIP: sfuAdvertise,
-			Logger:      logger.Named("sfu"),
-			Touch: func(callID, userID int64) {
-				if _, _, err := groupCallsService.Touch(context.Background(), callID, userID, int(time.Now().Unix())); err != nil {
-					logger.Debug("sfu liveness touch", zap.Int64("call_id", callID), zap.Int64("user_id", userID), zap.Error(err))
-				}
-			},
-		})
-		if err != nil {
-			return fmt.Errorf("init sfu: %w", err)
-		}
-		sfuService = pionSFU
 	}
 	// 频道 RTMP 直播媒体面（Live Stream）：内嵌 RTMP ingest（OBS 推流）+ ffmpeg
 	// 切段。未启用时信令仍可用，观众停留在"等待推流"占位。
 	var liveStreamService *livestream.Service
-	if cfg.LiveStreamEnable {
-		liveStreamService = livestream.NewService(livestream.Config{
-			ListenAddr:  cfg.LiveStreamRtmpAddr,
-			FFmpegPath:  cfg.LiveStreamFFmpegPath,
-			WorkDir:     cfg.LiveStreamWorkDir,
-			SegmentKeep: cfg.LiveStreamSegmentKeep,
-		}, groupCallsService, logger.Named("livestream"))
-		if err := liveStreamService.Start(); err != nil {
-			return fmt.Errorf("init live stream: %w", err)
+	if !rpc.AIChatBuild {
+		if cfg.LiveStreamEnable {
+			liveStreamService = livestream.NewService(livestream.Config{
+				ListenAddr:  cfg.LiveStreamRtmpAddr,
+				FFmpegPath:  cfg.LiveStreamFFmpegPath,
+				WorkDir:     cfg.LiveStreamWorkDir,
+				SegmentKeep: cfg.LiveStreamSegmentKeep,
+			}, groupCallsService, logger.Named("livestream"))
+			if err := liveStreamService.Start(); err != nil {
+				return fmt.Errorf("init live stream: %w", err)
+			}
+			defer liveStreamService.Close()
 		}
-		defer liveStreamService.Close()
 	}
 	// 私聊通话中继（P3）：内嵌 TURN/STUN，phoneCall.connections 经 phoneConnectionWebrtc
 	// 下发。未启用时退回 P1 的纯信令 LAN 直连。
 	turnService := turnsrv.Service(turnsrv.Disabled())
-	if cfg.TURNEnable {
-		turnAdvertise := cfg.TURNAdvertiseIP
-		if turnAdvertise == "" {
-			turnAdvertise = cfg.SFUAdvertiseIP
+	if !rpc.AIChatBuild {
+		if cfg.TURNEnable {
+			turnAdvertise := cfg.TURNAdvertiseIP
+			if turnAdvertise == "" {
+				turnAdvertise = cfg.SFUAdvertiseIP
+			}
+			if turnAdvertise == "" {
+				turnAdvertise = cfg.AdvertiseIP
+			}
+			t, err := turnsrv.New(turnsrv.Config{
+				UDPPort:       cfg.TURNUDPPort,
+				AdvertiseIP:   turnAdvertise,
+				SharedSecret:  cfg.TURNSecret,
+				RelayMinPort:  cfg.TURNRelayMinPort,
+				RelayMaxPort:  cfg.TURNRelayMaxPort,
+				CredentialTTL: cfg.CallTURNCredentialTTL,
+				Logger:        logger.Named("turn"),
+			})
+			if err != nil {
+				return fmt.Errorf("init turn: %w", err)
+			}
+			defer t.Close()
+			turnService = t
 		}
-		if turnAdvertise == "" {
-			turnAdvertise = cfg.AdvertiseIP
+		// Restart recovery: SFU state is entirely lost, so mark every active call's
+		// participants left in bulk (version++); clients notice their own ssrc is
+		// gone via checkGroupCall and rejoin automatically.
+		if calls, err := groupCallsService.ResetAllParticipants(ctx, int(time.Now().Unix())); err != nil {
+			logger.Warn("clearing group call participants on restart failed", zap.Error(err))
+		} else if len(calls) > 0 {
+			logger.Info("cleared group call participants on restart", zap.Int("calls", len(calls)))
 		}
-		t, err := turnsrv.New(turnsrv.Config{
-			UDPPort:       cfg.TURNUDPPort,
-			AdvertiseIP:   turnAdvertise,
-			SharedSecret:  cfg.TURNSecret,
-			RelayMinPort:  cfg.TURNRelayMinPort,
-			RelayMaxPort:  cfg.TURNRelayMaxPort,
-			CredentialTTL: cfg.CallTURNCredentialTTL,
-			Logger:        logger.Named("turn"),
-		})
-		if err != nil {
-			return fmt.Errorf("init turn: %w", err)
-		}
-		defer t.Close()
-		turnService = t
-	}
-	// Restart recovery: SFU state is entirely lost, so mark every active call's
-	// participants left in bulk (version++); clients notice their own ssrc is
-	// gone via checkGroupCall and rejoin automatically.
-	if calls, err := groupCallsService.ResetAllParticipants(ctx, int(time.Now().Unix())); err != nil {
-		logger.Warn("clearing group call participants on restart failed", zap.Error(err))
-	} else if len(calls) > 0 {
-		logger.Info("cleared group call participants on restart", zap.Int("calls", len(calls)))
 	}
 	phoneService := phoneapp.NewService(phoneapp.Config{
 		RingTimeout:            cfg.CallRingTimeout,
@@ -2388,8 +2407,10 @@ func run(logger *zap.Logger) error {
 		UserProjectionFacts: userProjectionFacts,
 	}, logger.Named("store").Named("read-model-listener"))
 	go readModelListener.Run(ctx)
-	go ratingapp.NewRecomputeWorker(ratingService, logger.Named("rating").Named("recompute"),
-		cfg.RatingRecomputeInterval, cfg.RatingRecomputeBatch).Run(ctx)
+	if !rpc.AIChatBuild {
+		go ratingapp.NewRecomputeWorker(ratingService, logger.Named("rating").Named("recompute"),
+			cfg.RatingRecomputeInterval, cfg.RatingRecomputeBatch).Run(ctx)
+	}
 	activeSessions.SetLifecycleObserver(router)
 	adminService.Configure(adminapp.Dependencies{
 		Auth:                   authService,
@@ -2534,8 +2555,10 @@ func run(logger *zap.Logger) error {
 	go rpc.NewScheduledDispatcher(router, logger.Named("rpc").Named("scheduled")).Run(ctx)
 	go rpc.NewSuggestedPostDispatcher(router, logger.Named("rpc").Named("suggested-post")).Run(ctx)
 	go rpc.NewExpiryDispatcher(router, logger.Named("rpc").Named("expiry")).Run(ctx)
-	go rpc.NewPhoneExpiryDispatcher(router, logger.Named("rpc").Named("phone-expiry"), cfg.CallExpiryInterval).Run(ctx)
-	go rpc.NewGroupCallSweepDispatcher(router, logger.Named("rpc").Named("groupcall-sweep"), cfg.GroupCallSweepInterval, cfg.GroupCallCheckTTL).Run(ctx)
+	if !rpc.AIChatBuild {
+		go rpc.NewPhoneExpiryDispatcher(router, logger.Named("rpc").Named("phone-expiry"), cfg.CallExpiryInterval).Run(ctx)
+		go rpc.NewGroupCallSweepDispatcher(router, logger.Named("rpc").Named("groupcall-sweep"), cfg.GroupCallSweepInterval, cfg.GroupCallCheckTTL).Run(ctx)
+	}
 	transcriptionService.SetCompletionHandler(router.PushTranscribedAudioUpdate)
 	transcriptionService.SetFileCompletionHandler(router.PushTranscribedAudioFileUpdate)
 	go router.RunChannelFanout(ctx)
@@ -2546,7 +2569,9 @@ func run(logger *zap.Logger) error {
 	go cryptoPayService.Run(ctx)
 	go activeSessions.RunPendingSweeper(ctx, time.Minute)
 	go router.RunPremiumSweeper(ctx, cfg.PremiumSweepInterval, cfg.PremiumSweepBatch)
-	go router.RunStarsSubscriptionRenewals(ctx, rpc.StarsSubscriptionRenewalInterval) // wave3-money
+	if !rpc.AIChatBuild {
+		go router.RunStarsSubscriptionRenewals(ctx, rpc.StarsSubscriptionRenewalInterval) // wave3-money
+	}
 	go router.RunAccountLifecycle(ctx, time.Minute, 500)
 	go router.RunAuthorizationTTLSweeper(ctx, 10*time.Minute, 500)
 	go router.RunAccountFreezeNotifications(ctx, time.Minute, 500)

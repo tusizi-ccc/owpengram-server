@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"github.com/owpengram/owpengram-td/bin"
+	"github.com/owpengram/owpengram-td/tgerr"
 	"go.uber.org/zap"
 
 	"github.com/owpengram/owpengram-td/tlprofile"
@@ -281,6 +282,17 @@ func (r *Router) DispatchAdmitted(
 		return nil, method, err
 	}
 	if !r.dispatcher.Has(call.Method()) {
+		// O11 native retries 500 indefinitely. These optional reads are
+		// deliberately unavailable, not transient server failures.
+		if AIChatBuild {
+			switch method {
+			case "stories.getAllStories", "stories.getAllReadPeerStories", "stories.getPeerMaxIDs",
+				"stories.getPinnedStories", "stories.getAlbums", "smsjobs.getStatus",
+				"payments.getSavedStarGifts", "payments.getStarGiftCollections",
+				"channels.getChannelRecommendations":
+				return nil, method, tgerr.New(400, "METHOD_INVALID")
+			}
+		}
 		fields := append([]zap.Field{
 			zap.String("method", method),
 			zap.String("type_id", fmt.Sprintf("%#x", call.WireID())),

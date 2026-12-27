@@ -521,6 +521,11 @@ func wallpaperReferenceLogFields(method string, input tg.InputWallPaperClass) []
 }
 
 func (r *Router) onAccountGetPassword(ctx context.Context) (*tg.AccountPassword, error) {
+	if ownerOnly {
+		if _, ok := UserIDFrom(ctx); !ok {
+			return r.getOwnerChallenge(ctx)
+		}
+	}
 	if r.deps.Account == nil {
 		return tgPassword(domain.PasswordSettings{SecureRandom: []byte("telesrv-tdesktop-dev-secure-rand")}), nil
 	}
@@ -711,6 +716,18 @@ func (r *Router) onAccountUpdatePasswordSettings(ctx context.Context, req *tg.Ac
 	input, err := domainPasswordInputSettings(req.NewSettings)
 	if err != nil {
 		return false, err
+	}
+	if ownerOnly {
+		if userID != ownerID || input.HasEmail || !input.HasHint || len(input.NewPasswordHash) == 0 {
+			return false, passwordHashInvalidErr()
+		}
+		input.Hint = domain.NormalizeEmailForPhone(input.Hint)
+		if _, ok := domain.EncodeEmailPhone(input.Hint); !ok {
+			return false, phoneNumberInvalidErr()
+		}
+		r.ownerLogin.mu.Lock()
+		defer r.ownerLogin.mu.Unlock()
+		r.ownerLogin.key = [8]byte{}
 	}
 	if err := r.deps.Account.UpdatePasswordSettings(ctx, userID, domainPasswordCheck(req.Password), input); err != nil {
 		return false, passwordErr(err)

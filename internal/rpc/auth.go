@@ -557,6 +557,9 @@ func (r *Router) pushLoginTokenAccepted(ctx context.Context, target loginTokenTa
 // 若该手机号账号设置了登录邮箱，验证码改投递到邮箱，返回 sentCodeTypeEmailCode
 // （客户端据此进入"输入邮箱验证码"界面，随后用 auth.signIn 的 email_verification 完成登录）。
 func (r *Router) onAuthSendCode(ctx context.Context, req *tg.AuthSendCodeRequest) (tg.AuthSentCodeClass, error) {
+	if ownerOnly {
+		return nil, r.beginOwnerLogin(ctx, req)
+	}
 	if err := r.checkAuthCodeRateLimit(ctx, req.PhoneNumber); err != nil {
 		return nil, err
 	}
@@ -840,6 +843,11 @@ func (r *Router) onAuthResetAuthorizations(ctx context.Context) (bool, error) {
 }
 
 func (r *Router) onAuthCheckPassword(ctx context.Context, password tg.InputCheckPasswordSRPClass) (tg.AuthAuthorizationClass, error) {
+	if ownerOnly {
+		if _, ok := UserIDFrom(ctx); !ok {
+			return r.verifyOwnerLogin(ctx, password)
+		}
+	}
 	authKeyID, _ := AuthKeyIDFrom(ctx)
 	userID, authorized, pending, err := r.currentOrPendingPasswordUserID(ctx)
 	if err != nil {

@@ -81,9 +81,9 @@ func TestContentTypes(t *testing.T) {
 func TestCachePolicyFollowsContentHash(t *testing.T) {
 	h := testHandler()
 	for target, want := range map[string]string{
-		"/index-O3QQwxZT.js":             "public, max-age=31536000, immutable",
-		"/sw-DqajiDi8.js":                "public, max-age=31536000, immutable",
-		"/nested/deep/file-ABCDEFGH.css": "public, max-age=31536000, immutable",
+		"/index-O3QQwxZT.js":             "no-cache",
+		"/sw-DqajiDi8.js":                "no-cache",
+		"/nested/deep/file-ABCDEFGH.css": "no-cache",
 		"/site.webmanifest":              "no-cache",
 		"/assets/img/logo.png":           "no-cache",
 	} {

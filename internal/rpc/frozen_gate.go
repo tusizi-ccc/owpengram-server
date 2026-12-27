@@ -78,6 +78,11 @@ func frozenMethodRequiresWriteGate(method string) bool {
 }
 
 func (r *Router) checkFrozenRPC(ctx context.Context, method string) error {
+	if ownerOnly {
+		if err := r.ownerPolicy(ctx, method); err != nil {
+			return err
+		}
+	}
 	if r == nil || r.deps.AccountFreeze == nil {
 		return nil
 	}

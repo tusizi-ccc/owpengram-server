@@ -1,3 +1,9 @@
+## OG 私人聊天版 · O11.1
+
+**[中文部署与使用指南](OG-Server-CN.md)** · 构建、空库引导、单账户登录、机器人、IPv6、备份、升级和故障排查。
+
+第一次部署请先建立普通账号，再切换 `aichat,owneronly` 并配置 `OG_OWNER_ID`。不要直接在空库上启动单账户版来注册。下方为上游说明，未必适用于此构建。
+
 <p align="center">
   <img src="media/readme/owpengram_splash.png" alt="OwpenGram" width="440">
 </p>

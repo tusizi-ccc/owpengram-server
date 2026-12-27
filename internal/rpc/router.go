@@ -157,6 +157,7 @@ type Config struct {
 // 与注册见 help.go / auth.go / users.go / updates.go。Router 本身只负责协议外壳：
 // 剥离 invokeWithLayer / initConnection / invokeWithoutUpdates / invokeAfter*，并兜底未注册 RPC。
 type Router struct {
+	ownerLogin        ownerChallenge
 	cfg               Config
 	appLinks          links.AppLinkBuilder
 	log               *zap.Logger
@@ -364,30 +365,40 @@ func New(cfg Config, deps Deps, log *zap.Logger, clk clock.Clock) *Router {
 	r.registerAccount(d)
 	r.registerMessages(d)
 	r.registerStickers(d)
-	r.registerChannels(d)
-	r.registerCommunities(d)
+	if !AIChatBuild {
+		r.registerChannels(d)
+		r.registerCommunities(d)
+	}
 	r.registerUpload(d)
 	r.registerPhotos(d)
 	r.registerFolders(d)
 	r.registerChatlists(d)
 	r.registerContacts(d)
 	r.registerLangpack(d)
-	r.registerStories(d)
-	r.registerPhone(d)
+	if !AIChatBuild {
+		r.registerStories(d)
+		r.registerPhone(d)
+	}
 	r.registerEncrypted(d)
-	r.registerPayments(d)
-	r.registerWalletStub(d)
-	r.registerStats(d)
-	r.registerPremium(d)
+	if !AIChatBuild {
+		r.registerPayments(d)
+		r.registerWalletStub(d)
+		r.registerStats(d)
+		r.registerPremium(d)
+	}
 	r.registerAiCompose(d)
 	r.registerBots(d)
 	r.registerWidgets(d)
-	r.registerFeed(d)
-	r.registerFragment(d)
+	if !AIChatBuild {
+		r.registerFeed(d)
+		r.registerFragment(d)
+	}
 	r.registerEphemeral(d)
 	r.registerProfileMainTab(d)
 	r.registerTranscriptionExtras(d)
-	r.registerJoinRequestQueries(d) // wave5-joinq
+	if !AIChatBuild {
+		r.registerJoinRequestQueries(d) // wave5-joinq
+	}
 
 	r.dispatcher = d
 	return r
